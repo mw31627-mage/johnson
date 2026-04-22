@@ -1,0 +1,101 @@
+// =========================================================
+// CUSTOM GEARBOX & RPM SYSTEM - OPTIMIZED WITH COLD START & IDLE JITTER
+// =========================================================
+
+int auto_visual_gear = 1; 
+double rpm = 800.0;
+double max_rpm = 8500.0;
+double redline = 7800.0;
+double idle_rpm = 800.0;
+
+// BIẾN MỚI CHO COLD START
+double start_boost = 0; 
+bool is_cold_starting = false;
+
+double[] gear_ratios = {0, 3.5, 2.2, 1.6, 1.2, 0.9, 0.75, 0.65, 0.55, 0.45, 0.4}; 
+
+void trigger_cold_start() {
+    start_boost = 700.0; // 800 + 700 = 1500 RPM
+    is_cold_starting = true;
+}
+
+void update_gearbox() {
+    // 1. XỬ LÝ COLD START (Tụt dần boost về 0)
+    if (is_cold_starting) {
+        if (start_boost > 0) start_boost -= 2.5; 
+        else {
+            start_boost = 0;
+            is_cold_starting = false;
+        }
+    }
+
+    // 2. TÍNH TOÁN RPM CƠ BẢN
+    double target_rpm = idle_rpm;
+
+    // --- TRƯỜNG HỢP SỐ N (Neutral) ---
+    if (current_gear == 0) {
+        auto_visual_gear = 1; 
+        if (key_down(KEY_UP)) {
+            rpm += 150.0;
+            if (rpm > max_rpm) {
+                rpm = max_rpm - random(150, 400);
+                if (random(1, 10) > 8) backfire_snd.play();
+            }
+        } else {
+            // RPM mục tiêu khi đứng yên = Idle + Boost (Cold Start) + Jitter nhẹ
+            target_rpm = idle_rpm + start_boost;
+            
+            // Hiệu ứng nhảy RPM 0.01 (Jitter) khi ở Idle
+            if (rpm < target_rpm + 50) { 
+                double jitter = random(-1, 1) * 0.01;
+                rpm += jitter;
+            }
+            
+            if (rpm > target_rpm) rpm -= 60.0;
+        }
+    }
+
+    // --- TRƯỜNG HỢP SỐ R (Reverse) ---
+    else if (current_gear == -1) {
+        auto_visual_gear = 1;
+        target_rpm = idle_rpm + (speed * 40.0) + start_boost;
+        if (rpm < target_rpm) rpm += 40.0;
+        else rpm -= 20.0;
+        if (rpm > 5000) rpm = 5000;
+    }
+
+    // --- TRƯỜNG HỢP SỐ D (Drive - Auto Gearbox) ---
+    else if (current_gear == 1) {
+        double calculated_rpm = idle_rpm + (speed * gear_ratios[auto_visual_gear] * 25.0) + start_boost;
+
+        if (rpm < calculated_rpm) rpm += 40.0;
+        else if (rpm > calculated_rpm) rpm -= 20.0;
+
+        // Logic Upshift
+        if (rpm > redline && auto_visual_gear < total_gears) {
+            double old_ratio = gear_ratios[auto_visual_gear];
+            auto_visual_gear++;
+            double new_ratio = gear_ratios[auto_visual_gear];
+            rpm = rpm * (new_ratio / old_ratio);
+            gear_snd.stop(); gear_snd.play();
+            if (random(1, 10) > 6) backfire_snd.play();
+        }
+
+        // Logic Downshift
+        double downshift_threshold = 3200.0;
+        if (rpm < downshift_threshold && auto_visual_gear > 1) {
+            double old_ratio = gear_ratios[auto_visual_gear];
+            auto_visual_gear--;
+            double new_ratio = gear_ratios[auto_visual_gear];
+            rpm = rpm * (new_ratio / old_ratio);
+            gear_snd.stop(); gear_snd.play();
+        }
+    }
+
+    // Giữ RPM không thấp hơn Idle
+    if (rpm < idle_rpm) rpm = idle_rpm;
+}
+
+double get_engine_pitch() {
+    return 55 + (rpm / 45.0);
+}

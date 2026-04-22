@@ -1,0 +1,225 @@
+#include "nvgt_subsystems.nvgt"
+
+enum map_flags {
+MAP_TILE = 1 << 0,
+MAP_ZONE = 1 << 1,
+MAP_FINISH = 1 << 2
+};
+
+class track_target {
+float x, y, z;
+float target_heading; 
+string label;
+track_target(float x, float y, float z, float heading, string label = "") {
+this.x = x;
+        this.y = y;
+        this.z = z;
+        this.target_heading = heading;
+        this.label = label;
+    }
+}
+
+class turn_sequence {
+    track_target@[] targets;
+    int current_step = 0;
+    bool completed = false;
+    void add_step(float x, float y, float z, float heading, string label = "") {
+        targets.insert_last(track_target(x, y, z, heading, label));
+    }
+    track_target@ get_current() {
+        if (current_step < targets.length()) return targets[current_step];
+        return null;
+    }
+    bool proceed() {
+        current_step++;
+        if (current_step >= targets.length()) {
+            completed = true;
+            return false;
+        }
+        return true;
+    }
+}
+
+class map {
+    coordinate_map impl;
+    int priority_counter = 0;
+    random_pcg rng;
+
+
+    turn_sequence@[] track_turns;
+    int current_turn_index = 0;
+    vector finish_point(0, 0, 0);
+
+    void add_area(const vector&in min, const vector&in max, const string&in data, int64 flags) {
+        impl.add_area(min.x, max.x, min.y, max.y, min.z, max.z, 0.0, null, data, "", "", priority_counter++, flags);
+    }
+    void add_tile(float minx, float maxx, float miny, float maxy, float minz, float maxz, const string&in type) {
+        add_area(vector(minx, miny, minz), vector(maxx, maxy, maxz), type, MAP_TILE);
+    }
+    void add_zone(float minx, float maxx, float miny, float maxy, float minz, float maxz, const string&in text) {
+        add_area(vector(minx, miny, minz), vector(maxx, maxy, maxz), text, MAP_ZONE);
+    }
+    
+    void set_finish(float x, float y, float z) {
+        finish_point = vector(x, y, z);
+        add_area(vector(x-10, y-10, z-5), vector(x+10, y+10, z+5), "FINISH", MAP_FINISH);
+    }
+
+    string get_area_data(const vector&in point, int64 flags) {
+        coordinate_map_area@ a = impl.get_area(point.x, point.y, point.z, -1, 0.0, null, flags);
+        if (@a == null) return "";
+        return a.data1;
+    }
+    string get_tile(float x, float y, float z) {
+        return get_area_data(vector(x, y, z), MAP_TILE);
+    }
+    string get_zone(float x, float y, float z) {
+        return get_area_data(vector(x, y, z), MAP_ZONE);
+    }
+
+
+    track_target@ get_active_beacon() {
+        if (current_turn_index < track_turns.length()) {
+            return track_turns[current_turn_index].get_current();
+        }
+        return track_target(finish_point.x, finish_point.y, finish_point.z, 0, "FINISH");
+    }
+
+    void update(double current_y) {
+        if (current_turn_index < track_turns.length()) {
+            turn_sequence@ seq = track_turns[current_turn_index];
+            track_target@ current = seq.get_current();
+            if (@current != null) {
+
+                if (current_y > current.y + 50.0) {
+
+                    if (!seq.proceed()) {
+
+                        current_turn_index++;
+                    }
+                }
+            }
+        }
+    }
+}
+
+class map_loader {
+    funcdef map@ factory_callback();
+    factory_callback@ map_factory = function() { return map(); };
+    string map_header_code;
+    map@ load_map(const string&in code, bool allow_compilation, map@ map_object, string[]@ err) {
+        @g_loading_map = @map_object != null? @map_object : map_factory();
+        if (!build_map(code, allow_compilation, err)) {
+            @g_loading_map = null;
+            return null;
+        }
+        for (uint i = 0; i < map_functions_list.length(); i++) map_loader_module.bind_imported_function(i, map_functions_list[i]);
+        script_function@ map_func = map_loader_module.get_function_by_decl("void map()");
+        if (@map_func == null) {
+            if (@err != null) err.insert_last("No 'void map()' function found!");
+            @g_loading_map = null;
+            return null;
+        }
+        dictionary@ r = map_func({}, err);
+        map@ tmp = @r != null? g_loading_map : null;
+        @g_loading_map = null;
+        return tmp;
+    }
+    string compile_map(const string&in data, bool strip_debug = false, string[]@ err = null) {
+        if (!build_map(data, true, err)) return "";
+        return map_loader_module.get_bytecode(strip_debug);
+    }
+    void set_function_namespace(const string&in ns) property {
+        if (ns.empty()) throw("map functions must exist in a valid namespace");
+        map_functions_namespace = ns;
+    }
+    string get_functions_namespace() const property {
+        return map_functions_namespace;
+    }
+    private script_module@ map_loader_module = script_get_module("map_loader", 1);
+    private script_function@ [] map_functions_list;
+    private string map_functions_namespace = "map_functions";
+    private string map_loader_imports;
+    private void setup_map_loader_imports() {
+        if (!map_loader_imports.empty()) return;
+        script_module@ game = script_get_module("nvgt_game", 0);
+        string header;
+        for (uint i = 0; i < game.get_function_count(); i++) {
+            script_function@ func = game.get_function_by_index(i);
+            if (func.get_namespace() != map_functions_namespace or func.name == "get_map") continue;
+            header += "import " + func.get_decl(true, false)+" from \"nvgt_game\";\r\n";
+            map_functions_list.insert_last(func);
+        }
+        map_loader_imports = header;
+    }
+    private bool build_map(const string&in code, bool allow_compilation, string[]@ err = {}) {
+        if (code.empty()) return false;
+        setup_map_loader_imports();
+        map_loader_module.set_access_mask(NVGT_SUBSYSTEM_SCRIPTING_SANDBOX);
+        int br;
+        if (allow_compilation and code.length() > 0 and code[0] != "\x00" and code[0] != "\x01") {
+            map_loader_module.add_section("imports", map_loader_imports);
+            if (!map_header_code.empty()) map_loader_module.add_section("header", map_header_code);
+            map_loader_module.add_section("map", code);
+            br = map_loader_module.build(err);
+        } else {
+            bool debug_stripped;
+            br = map_loader_module.set_bytecode(code, debug_stripped, err);
+        }
+        return br >= 0;
+    }
+}
+map@ g_loading_map;
+map_loader@ g_map_loader = map_loader();
+map@ load_map(const string&in code, bool allow_compilation = true, map@ map_object = null, string[]@ err = null) { return g_map_loader.load_map(code, allow_compilation, map_object, err); }
+string compile_map(const string&in data, bool strip_debug = false, string[]@ err = null) { return g_map_loader.compile_map(data, strip_debug, err); }
+namespace map_functions {
+    map@ get_map() property { return g_loading_map; }
+    
+
+    void start_turn() {
+        map@ m = get_map();
+        if (@m != null) m.track_turns.insert_last(turn_sequence());
+    }
+    void add_turn_step(float x, float y, float z, float heading, string label = "") {
+        map@ m = get_map();
+        if (@m != null && m.track_turns.length() > 0) {
+            m.track_turns[m.track_turns.length() - 1].add_step(x, y, z, heading, label);
+        }
+    }
+    void set_finish(float x, float y, float z) {
+        map@ m = get_map();
+        if (@m != null) m.set_finish(x, y, z);
+    }
+
+    void tile(float minx, float maxx, float miny, float maxy, float minz, float maxz, const string&in type) { 
+        map@ m = get_map();
+        if (@m != null) m.add_tile(minx, maxx, miny, maxy, minz, maxz, type); 
+    }
+    void zone(float minx, float maxx, float miny, float maxy, float minz, float maxz, const string&in text) { 
+        map@ m = get_map();
+        if (@m != null) m.add_zone(minx, maxx, miny, maxy, minz, maxz, text); 
+    }
+    string tile_at(float x, float y, float z) { 
+        map@ m = get_map();
+        return (@m != null) ? m.get_tile(x, y, z) : ""; 
+    }
+    string zone_at(float x, float y, float z) { 
+        map@ m = get_map();
+        return (@m != null) ? m.get_zone(x, y, z) : ""; 
+
+    }
+    void seed(uint seed = random_seed()) { 
+        map@ m = get_map();
+        if (@m != null) m.rng.seed(seed); 
+    }
+    int r(int min, int max) { 
+        map@ m = get_map();
+        return (@m != null) ? m.rng.range(min, max) : 0; 
+    }
+    string choice(string[]@ choices) { 
+        map@ m = get_map();
+        if (@m == null || choices.length() == 0) return "";
+        return choices[m.rng.range(0, choices.length() - 1)]; 
+    }
+}

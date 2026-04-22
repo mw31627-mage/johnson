@@ -1,0 +1,530 @@
+#include "map.nvgt"
+#include "settings.nvgt"
+#include "menu.nvgt"
+#include "speech.nvgt"
+#include "gearbox.nvgt"
+sound eng_main, eng_sub, eng_idle, turbo_snd, bot_engine_snd;
+sound start_snd, die_snd, intro_road_snd, win_snd;
+sound wind_snd, surface_snd;
+sound m_click_snd, m_select_snd, m_edge_snd;
+sound gear_snd, seatbelt_snd, music;
+sound backfire_snd, pit_snd, heli_snd, lift_snd;
+sound right;
+sound left;
+sound hard_right;
+sound hard_left;
+sound faild;
+sound now_snd, dingdong, break_snd, beacon_snd;
+timer track_timer, shift_timer, gear_timer, turn_timer, corner_hold_timer, system_timer;
+bool is_shifting = false;
+bool is_turning = false;
+int shift_count = 0;
+bool gear_broken = false;
+double pit_location = 0;
+bool nav_played = false;
+bool now_played = false;
+bool throttle_released = false;
+double car_x = 0;
+double car_y = 0;
+double wheel_angle = 0;
+double car_heading = 0;
+double tilt_angle = 0;
+double steer_speed = 0.2;
+double recovery_speed = 0.15;
+int current_track_action = 0;
+bool action_checked = false;
+double music_volume = -10.0;
+double race_volume = 0.0;
+string current_music_file = "sounds/music.wav";
+double speed = 0, max_speed = 500.0, distance_traveled = 0, race_goal = 25000;
+double money = 0;
+string current_car = "glc";
+bool owns_type_r = false;
+bool owns_raptor = false;
+bool owns_pagani = false;
+bool owns_mclaren = false;
+double bot_speed = 0, bot_distance = 0, bot_max_speed = 300.0, bot_accel = 0.11;
+bool bot_crashed = false;
+string bot_car = "glc";
+int current_gear = 0;
+int total_gears = 6;
+bool seatbelt = false;
+double last_speed = 0;
+void update_3d_beacon(sound@ handle, double c_x, double c_y, double b_x, double b_y, double heading, double base_vol) {
+double rel_x = b_x - c_x;
+double rel_y = b_y - c_y;
+double angle_rad = heading * 3.14159265 / 180.0;
+double rot_x = rel_x * cos(angle_rad) - rel_y * sin(angle_rad);
+double rot_y = rel_x * sin(angle_rad) + rel_y * cos(angle_rad);
+double dist = sqrt(rel_x * rel_x + rel_y * rel_y);
+double final_pan = rot_x / 20.0;
+if (final_pan > 1.0) final_pan = 1.0;
+if (final_pan < -1.0) final_pan = -1.0;
+handle.pan = final_pan;
+double final_vol = base_vol - (dist / 10.0);
+if (final_vol < -40) final_vol = -40;
+handle.volume = final_vol;
+handle.pitch = 100 + (1000.0 / (dist + 1.0));
+}
+string get_direction_name(double heading) {
+if (heading >= 337.5 || heading < 22.5) return "North";
+if (heading >= 22.5 && heading < 67.5) return "North East";
+if (heading >= 67.5 && heading < 112.5) return "East";
+if (heading >= 112.5 && heading < 157.5) return "South East";
+if (heading >= 157.5 && heading < 202.5) return "South";
+if (heading >= 202.5 && heading < 247.5) return "South West";
+if (heading >= 247.5 && heading < 292.5) return "West";
+if (heading >= 292.5 && heading < 337.5) return "North West";
+return "North";
+}
+string giai_ma(string input) {
+string res = "";
+string temp = input.replace(" m1y n9.", "");
+temp = temp.replace("ố", "");
+temp = temp.replace("à", "");
+temp = temp.replace("ể", "");
+temp = temp.replace("ạ", "");
+temp = temp.replace("ựựửữ", "");
+for (uint i = 0; i < temp.length(); i++) {
+if (temp[i] == 'a') res += "1"; else if (temp[i] == 'b') res += "2";
+else if (temp[i] == 'c') res += "3"; else if (temp[i] == 'd') res += "4";
+else if (temp[i] == 'e') res += "5"; else if (temp[i] == 'f') res += "6";
+else if (temp[i] == 'g') res += "7"; else if (temp[i] == 'h') res += "8";
+else if (temp[i] == 'i') res += "9"; else if (temp[i] == 'j') res += "0";
+else res += temp[i];
+}
+return res;
+}
+string ma_hoa(string input) {
+string res = "";
+for (uint i = 0; i < input.length(); i++) {
+string c = "";
+if (input[i] == '1') c = "a"; else if (input[i] == '2') c = "b";
+else if (input[i] == '3') c = "c"; else if (input[i] == '4') c = "d";
+else if (input[i] == '5') c = "e"; else if (input[i] == '6') c = "f";
+else if (input[i] == '7') c = "g"; else if (input[i] == '8') c = "h";
+else if (input[i] == '9') c = "i"; else if (input[i] == '0') c = "j";
+else c = input[i];
+res += c;
+if (i % 2 == 0) res += "pỳtonglakaka" "ttmxxãvnh" "chsó" "tràiên"; else res += "kạ" "ronlonlonónxãlabê";
+}
+return res + " m1y n9.";
+}
+void save_game() {
+file f;
+if (f.open("save.dat", "wb")) {
+string has_r = owns_type_r ? "1" : "0";
+string has_raptor = owns_raptor ? "1" : "0";
+string has_pagani = owns_pagani ? "1" : "0";
+string has_mcl = owns_mclaren ? "1" : "0";
+string raw = money + "|" + music_volume + "|" + race_volume + "|" + current_music_file + "|" + has_r + "|" + has_raptor + "|" + has_pagani + "|" + has_mcl;
+f.write(ma_hoa(raw));
+f.close();
+}
+}
+void load_game() {
+file f;
+if (f.open("save.dat", "rb")) {
+string coded_data = f.read();
+if (coded_data == "") return;
+string raw = giai_ma(coded_data);
+string[] parts = raw.split("|");
+if (parts.length() >= 8) {
+money = parse_float(parts[0]);
+music_volume = parse_float(parts[1]);
+race_volume = parse_float(parts[2]);
+current_music_file = parts[3];
+owns_type_r = (parts[4] == "1");
+owns_raptor = (parts[5] == "1");
+owns_pagani = (parts[6] == "1");
+owns_mclaren = (parts[7] == "1");
+}
+f.close();
+}
+}
+void show_showroom() {
+while(true) {
+menu sho;
+sho.intro_text = "Showroom. Money: " + money + "$.";
+sho.click_sound = "sounds/menuclick25.ogg";
+sho.select_sound = "sounds/menuclick23.ogg";
+sho.edge_sound = "sounds/menuedge15.ogg";
+if (!owns_type_r) sho.add_item("Buy Civic Type R 2016 - 120,000$", "buy_ctr");
+else sho.add_item("Civic Type R 2016 (Purchased)", "owned_ctr");
+if (!owns_raptor) sho.add_item("Buy Ford Raptor - 150,000$", "buy_raptor");
+else sho.add_item("Ford Raptor (Purchased)", "owned_raptor");
+if (!owns_pagani) sho.add_item("Buy Pagani Huayra - 3,000,000$", "buy_pagani");
+else sho.add_item("Pagani Huayra (Purchased)", "owned_pagani");
+if (!owns_mclaren) sho.add_item("Buy McLaren 750S - 392,000$", "buymcl");
+else sho.add_item("McLaren 750S (Purchased)", "bchl");
+sho.add_item("Back", "back");
+while(sho.monitor()) { wait(5); }
+string sid = sho.selected_item_id;
+if (sid == "back" || sid == "") break;
+if (sid == "buy_ctr") {
+if (money >= 120000) {
+money -= 120000;
+owns_type_r = true;
+speak("Success! Civic Type R is ready in your garage.");
+save_game();
+} else { speak("You need " + (120000 - money) + " more dollars."); }
+}
+if (sid == "buy_raptor") {
+if (money >= 150000) {
+money -= 150000;
+owns_raptor = true;
+speak("Success! Ford Raptor is ready in your garage.");
+save_game();
+} else { speak("You need " + (150000 - money) + " more dollars."); }
+}
+if (sid == "buy_pagani") {
+if (money >= 3000000) {
+money -= 3000000;
+owns_pagani = true;
+speak("Success! Pagani Huayra is ready in your garage.");
+save_game();
+} else { speak("You need " + (3000000 - money) + " more dollars."); }
+}
+if (sid == "buymcl") {
+if (money >= 392000) {
+money -= 392000;
+owns_mclaren = true;
+speak("Purchased Successful");
+save_game();
+} else { speak("You need " + (392000 - money) + " more dollars."); }
+}
+}
+}
+void stop_all_game_sounds() {
+eng_main.stop(); eng_sub.stop(); eng_idle.stop(); turbo_snd.stop(); bot_engine_snd.stop();
+start_snd.stop(); wind_snd.stop(); surface_snd.stop();
+if (intro_road_snd.playing) intro_road_snd.stop();
+gear_snd.stop(); seatbelt_snd.stop();
+heli_snd.stop();
+left.stop(); right.stop(); hard_left.stop(); hard_right.stop();
+now_snd.stop(); dingdong.stop(); break_snd.stop(); beacon_snd.stop();
+}
+void show_settings() {
+while(true) {
+menu sm;
+sm.intro_text = "Settings.";
+sm.click_sound = "sounds/menuclick25.ogg";
+sm.select_sound = "sounds/menuclick23.ogg";
+sm.edge_sound = "sounds/menuedge15.ogg";
+sm.add_item("Music: Default", "sounds/music.wav");
+sm.add_item("Music: Track 1", "sounds/music1.wav");
+sm.add_item("Music: Track 2", "sounds/music2.wav");
+sm.add_item("Music Track 3", "sounds/music3.wav");
+sm.add_item("Music Track 4", "sounds/music4.wav");
+sm.add_item("Music Volume: " + (music_volume + 40), "vol_m");
+sm.add_item("Race SFX Volume: " + (race_volume + 40), "vol_r");
+sm.add_item("Back", "back");
+while(sm.monitor()) {
+if (key_pressed(KEY_SPACE) && sm.selected_item_id.find(".wav") != -1) {
+music.stop(); music.load(sm.selected_item_id); music.volume = music_volume; music.play_looped();
+}
+wait(5);
+}
+string s_id = sm.selected_item_id;
+if (s_id == "back" || s_id == "") { save_game(); break; }
+else if (s_id.find(".wav") != -1) { current_music_file = s_id; save_game(); speak("Music selected"); }
+else if (s_id == "vol_m") { music_volume += 2; if (music_volume > 0) music_volume = -40; music.volume = music_volume; speak("Volume " + (music_volume + 40)); save_game(); }
+else if (s_id == "vol_r") { race_volume += 2; if (race_volume > 0) race_volume = -40; speak("Race Volume " + (race_volume + 40)); save_game(); }
+}
+}
+void run_game() {
+music.stop(); stop_all_game_sounds();
+speed = 0; distance_traveled = 0; current_track_action = 0; action_checked = false;
+current_gear = 0; car_x = 0; car_y = 0;
+wheel_angle = 0; car_heading = 0; tilt_angle = 0;
+seatbelt = false; is_shifting = false; nav_played = false; now_played = false;
+bot_speed = 0; bot_distance = 0; bot_crashed = false;
+shift_count = 0; gear_broken = false; is_turning = false;
+throttle_released = false;
+backfire_snd.load("sounds/backfire.ogg");
+pit_snd.load("sounds/piting.wav");
+heli_snd.load("sounds/helicopter.ogg");
+lift_snd.load("sounds/carrier_missileselect.ogg");
+right.load("sounds/easy right.wav");
+hard_right.load("sounds/sharp right.wav");
+left.load("sounds/easy left.wav");
+hard_left.load("sounds/hard left.wav");
+faild.load("sounds/crashed.wav");
+now_snd.load("sounds/now.wav");
+dingdong.load("sounds/notify_dingdong.ogg");
+break_snd.load("sounds/break.wav");
+break_snd.volume = race_volume - 18;
+turbo_snd.load("sounds/turbo.wav");
+beacon_snd.load("sounds/out.ogg");
+wait(10);
+pit_location = random(1000, race_goal - 500);
+map@ m = @map_functions::get_map();
+int r = random(1, 100);
+string b_e_path;
+if (r <= 20) { bot_car = "GLC 300"; bot_max_speed = 260; bot_accel = 0.07; b_e_path = "sounds/glc_enjen.wav"; }
+else if (r <= 40) { bot_car = "Land Cruiser"; bot_max_speed = 240; bot_accel = 0.05; b_e_path = "sounds/dogan_slx_idle_ext.ogg"; }
+else if (r <= 60) { bot_car = "Porsche 911"; bot_max_speed = 340; bot_accel = 0.17; b_e_path = "sounds/porsche_911_enjen.wav"; }
+else if (r <= 80) { bot_car = "Lamborghini"; bot_max_speed = 365; bot_accel = 0.23; b_e_path = "sounds/lamborghini_huracan_enjen.wav"; }
+else { bot_car = "Range Rover"; bot_max_speed = 285; bot_accel = 0.09; b_e_path = "sounds/sorento_engine_ext.ogg"; }
+bot_engine_snd.load(b_e_path);
+string s_path, e_path;
+double accel = 0.08;
+if (current_car == "ps1") { s_path = "sounds/porsche_911_start.wav"; e_path = "sounds/porsche_911_enjen.wav"; total_gears = 8; max_speed = 340.0; accel = 0.18; }
+else if (current_car == "lambo") { s_path = "sounds/lamborghini_huracan_start.wav"; e_path = "sounds/lamborghini_huracan_enjen.wav"; total_gears = 7; max_speed = 365.0; accel = 0.25; }
+else if (current_car == "pagani") { s_path = "sounds/pagani_huayra_start.wav"; e_path = "sounds/pagani_huayra_enjen.wav"; total_gears = 7; max_speed = 383.0; accel = 0.35; }
+else if (current_car == "glc") { s_path = "sounds/glc_start.wav"; e_path = "sounds/glc_enjen.wav"; total_gears = 6; max_speed = 260.0; accel = 0.08; }
+else if (current_car == "rr") { s_path = "sounds/sorento_start_ext.ogg"; e_path = "sounds/sorento_engine_ext.ogg"; total_gears = 6; max_speed = 240.0; accel = 0.08; }
+else if (current_car == "land") { s_path = "sounds/dogan_slx_start_ext.ogg"; e_path = "sounds/dogan_slx_idle_ext.ogg"; total_gears = 5; max_speed = 210.0; accel = 0.06; }
+else if (current_car == "cayenne") { s_path = "sounds/dodge_charger_start_ext.ogg"; e_path = "sounds/dodge_charger_engine_ext.ogg"; total_gears = 6; max_speed = 270.0; accel = 0.09; }
+else if (current_car == "gs63") { s_path = "sounds/gs_63_start.wav"; e_path = "sounds/gs_63_enjen.wav"; total_gears = 9; max_speed = 280.0; accel = 0.12; }
+else if (current_car == "ctr") { s_path = "sounds/tiper_start.wav"; e_path = "sounds/tiper_enjen.wav"; total_gears = 6; max_speed = 272.0; accel = 0.14; }
+else if (current_car == "raptor") { s_path = "sounds/ford_ranger_start.wav"; e_path = "sounds/ford_ranger_enjen.wav"; total_gears = 10; max_speed = 195.0; accel = 0.1; }
+else if (current_car == "mcl") { s_path= "sounds/mcralen_750_start.wav"; e_path="sounds/mcralen_750_enjen.wav"; total_gears = 7; max_speed = 315.0; accel = 0.32; }
+else { s_path = "sounds/mlk_mission_cruiser_start_ext.ogg"; e_path = "sounds/mlk_mission_cruiser_engine_ext.ogg"; total_gears = 6; }
+start_snd.load(s_path); eng_main.load(e_path); eng_sub.load(e_path); eng_idle.load(e_path);
+gear_snd.load("sounds/stic.ogg"); surface_snd.load("sounds/concrete.wav");
+wind_snd.load("sounds/wind.ogg"); die_snd.load("sounds/4_by_4_jeep_die.ogg");
+intro_road_snd.load("sounds/coundown.wav"); win_snd.load("sounds/scm_15.ogg");
+eng_main.volume = race_volume; eng_sub.volume = race_volume - 7; eng_idle.volume = race_volume - 15;
+start_snd.play(); trigger_cold_start();
+wait(1200); intro_road_snd.play();
+while (intro_road_snd.playing) {
+wait(5);
+if (key_down(KEY_UP)) { stop_all_game_sounds(); faild.play(); die_snd.play(); speak("False start!"); return; }
+}
+speak("GO! Opponent: " + bot_car);
+track_timer.restart(); eng_main.play_looped(); eng_sub.play_looped(); eng_idle.play_looped();
+bot_engine_snd.play_looped(); wind_snd.play_looped(); surface_snd.play_looped();
+while (is_window_active()) {
+wait(5);
+last_speed = speed;
+if (key_down(KEY_LEFT)) {
+wheel_angle -= steer_speed;
+if (wheel_angle < -45) wheel_angle = -45;
+if (!is_turning) { break_snd.play_looped(); is_turning = true; }
+} else if (key_down(KEY_RIGHT)) {
+wheel_angle += steer_speed;
+if (wheel_angle > 45) wheel_angle = 45;
+if (!is_turning) { break_snd.play_looped(); is_turning = true; }
+} else {
+if (wheel_angle > 0) { wheel_angle -= recovery_speed; if (wheel_angle < 0) wheel_angle = 0; }
+else if (wheel_angle < 0) { wheel_angle += recovery_speed; if (wheel_angle > 0) wheel_angle = 0; }
+if (is_turning && wheel_angle == 0) { break_snd.stop(); is_turning = false; }
+}
+double car_pan = wheel_angle / 45.0;
+eng_main.pan = car_pan;
+eng_sub.pan = car_pan;
+eng_idle.pan = car_pan;
+break_snd.pan = car_pan;
+turbo_snd.pan = car_pan;
+surface_snd.pan = car_pan;
+if (speed > 0) {
+car_heading += (wheel_angle * (speed / 3500.0));
+double rad = car_heading * 3.14159265 / 180.0;
+car_x += sin(rad) * (speed / 100.0);
+car_y += cos(rad) * (speed / 100.0);
+distance_traveled = car_y;
+}
+if (car_heading >= 360) car_heading -= 360;
+if (car_heading < 0) car_heading += 360;
+tilt_angle = abs(wheel_angle) * (speed / 250.0);
+if (tilt_angle > 30) {
+stop_all_game_sounds();
+sound crash;
+crash.load("sounds/crash.wav");
+crash.play();
+die_snd.play();
+speak("Oh no! The car flipped over at high speed!"); return;
+}
+if (key_pressed(KEY_G)) speak("Wheel: " + round(wheel_angle, 1) + " degrees");
+if (key_pressed(KEY_C)) speak(round(car_heading, 0) + " degrees " + get_direction_name(car_heading));
+if (key_pressed(KEY_Z)) speak("Tilt: " + round(tilt_angle, 1));
+if (key_pressed(KEY_D) && !gear_broken) {
+if (current_gear < 1) { current_gear++; gear_snd.stop(); gear_snd.play();
+if (current_gear == 0) speak("Neutral"); else if (current_gear == 1) speak("Drive");
+}
+}
+if (key_pressed(KEY_A) && !gear_broken) {
+if (current_gear > -1) { current_gear--; gear_snd.stop(); gear_snd.play();
+if (current_gear == 0) speak("Neutral"); else if (current_gear == -1) speak("Reverse");
+}
+}
+update_gearbox(); double base_pitch = get_engine_pitch();
+if (speed > 80) {
+if (!turbo_snd.playing) turbo_snd.play_looped();
+turbo_snd.volume = race_volume - 15; turbo_snd.pitch = 100 + (speed - 50) * 0.3;
+} else { turbo_snd.volume = race_volume - 20; }
+bool is_on_hill = false;
+if (@m != null) {
+track_target@ active = m.get_active_beacon();
+if (@active != null && active.label == "hill" && distance_traveled >= active.y - 300 && distance_traveled < active.y + 100) is_on_hill = true;
+}
+if (gear_broken) { speed -= 0.1; }
+else if (key_down(KEY_UP)) {
+if (throttle_released) { throttle_released = false; }
+if (eng_main.volume < (race_volume - 1)) eng_main.volume += 0.15;
+if (current_gear == 1) { if (is_on_hill) speed += (accel * 0.5); speed += accel; }
+else if (current_gear == -1) { if (speed < 60) speed += (accel * 0.5); car_y -= (speed / 150); }
+eng_main.pitch = base_pitch; eng_sub.pitch = base_pitch;
+eng_sub.volume = eng_main.volume - 7; eng_idle.volume = race_volume - 15;
+} else {
+if (!throttle_released) { throttle_released = true; eng_main.volume -= 2; }
+double min_vol = race_volume - 4; if (eng_main.volume > min_vol) eng_main.volume -= 0.05;
+if (last_speed > 100 && speed > 50) {
+if (current_car == "ps1" || current_car == "lambo" || current_car == "pagani" || current_car == "mcl") {
+if (random(1, 100) > 95) { backfire_snd.stop(); backfire_snd.play(); }
+}
+}
+if (key_down(KEY_DOWN)) speed -= 0.6; else speed -= 0.1;
+eng_main.pitch = base_pitch; eng_sub.pitch = base_pitch;
+eng_sub.volume = eng_main.volume - 5; eng_idle.volume = race_volume - 15;
+}
+if (speed <= 0) { speed = 0; if (eng_main.volume > (race_volume - 5)) eng_main.volume = (race_volume - 5); }
+if (current_gear != 0 && speed > max_speed) speed = max_speed;
+if (key_pressed(KEY_S)) speak(round(speed, 0)+ "gear"+ current_gear);
+if (!bot_crashed) {
+if (track_timer.elapsed >= 1000) {
+track_target@ active_m = (@m != null) ? m.get_active_beacon() : null;
+double next_ev_dist = (@active_m != null) ? active_m.y : 999999;
+if (bot_distance >= next_ev_dist - 350) bot_speed -= 0.5;
+else if (bot_speed < bot_max_speed) bot_speed += bot_accel;
+}
+bot_distance += (bot_speed / 100);
+double diff = bot_distance - distance_traveled;
+bot_engine_snd.volume = (race_volume - 15) - (abs(diff) / 10);
+bot_engine_snd.pitch = 80 + (bot_speed * 0.35);
+bot_engine_snd.pan = (diff / 200.0 > 1.0) ? 1.0 : (diff / 200.0 < -1.0 ? -1.0 : diff / 200.0);
+}
+wind_snd.volume = (race_volume - 30) + (speed / 10);
+if (@m != null) {
+m.update(distance_traveled);
+track_target@ active = m.get_active_beacon();
+if (@active != null) {
+if (distance_traveled >= active.y - 800 && !nav_played) {
+if (active.label == "left") left.play();
+else if (active.label == "right") right.play();
+else if (active.label == "hard_left") hard_left.play();
+else if (active.label == "hard_right") hard_right.play();
+nav_played = true;
+}
+if (distance_traveled >= active.y - 400 && distance_traveled < active.y + 150) {
+if (!beacon_snd.playing) beacon_snd.play_looped();
+double b_vol = race_volume;
+if (active.label == "l4" || active.label == "l8") b_vol = -15;
+else if (active.label == "l3" || active.label == "l8") b_vol = -10;
+else if (active.label == "l1" || active.label == "l9") b_vol = -5;
+update_3d_beacon(beacon_snd, car_x, distance_traveled, active.x, active.y, car_heading, b_vol);
+} else { if (beacon_snd.playing) beacon_snd.stop(); }
+if (distance_traveled >= active.y && !now_played) {
+now_snd.stop(); now_snd.play(); now_played = true;
+}
+if (now_played) {
+double turn_force = (speed / 120.0);
+if (car_heading < active.target_heading) car_heading += turn_force;
+else if (car_heading > active.target_heading) car_heading -= turn_force;
+if (car_x < active.x) car_x += turn_force;
+else if (car_x > active.x) car_x -= turn_force;
+if (distance_traveled >= active.y + 200) {
+double angle_diff = abs(car_heading - active.target_heading);
+if (angle_diff > 180) angle_diff = 360 - angle_diff;
+if (angle_diff > 35 || active.label == "l10" || active.label == "l0") {
+stop_all_game_sounds();
+sound crash;
+crash.load("sounds/crash.wav");
+crash.play();
+die_snd.play();
+if (active.label == "l10" || active.label == "l0") speak("Crashed on restricted lane!");
+else speak("Crashed! Turn too wide!"); return;
+}
+dingdong.stop(); dingdong.play();
+nav_played = false; now_played = false;
+}
+}
+}
+}
+if (last_speed - speed > 1.2 && !seatbelt && speed > 130) {
+stop_all_game_sounds();
+if (speed > 230) { faild.play(); die_snd.play(); speak("You flew through the windshield!"); return; }
+else { speak("Ugh! Seatbelt!"); system_timer.restart();
+while(system_timer.elapsed < 3000) { wait(5); if(!is_window_active()) exit(); }
+eng_main.play_looped(); eng_sub.play_looped(); eng_idle.play_looped();
+}
+}
+if (key_pressed(KEY_B)) {
+seatbelt = !seatbelt;
+int r_belt = random(1, 2);
+seatbelt_snd.load(seatbelt ? "sounds/sbon" + r_belt + ".WAV" : "sounds/sboff" + r_belt + ".WAV");
+speak(seatbelt ? "Belt on" : "Belt off"); seatbelt_snd.play();
+}
+if (key_pressed(KEY_P)) {
+if (abs(distance_traveled - pit_location) < 50) {
+stop_all_game_sounds(); pit_snd.play(); speak("Repairing in pit...");
+while(pit_snd.playing) { wait(5); if(!is_window_active()) exit(); }
+shift_count = 0; gear_broken = false;
+eng_main.play_looped(); eng_sub.play_looped(); eng_idle.play_looped(); wind_snd.play_looped(); surface_snd.play_looped();
+speak("All fixed. Go!");
+} else {
+stop_all_game_sounds(); speak("Requesting helicopter airlift to pit stop.");
+for(int i=0; i<4; i++) {
+heli_snd.pan = random(-100, 100) / 100.0; heli_snd.play();
+system_timer.restart(); while(system_timer.elapsed < 1000) { wait(5); if(!is_window_active()) exit(); }
+}
+lift_snd.play(); heli_snd.play_looped(); speak("Airlifting...");
+system_timer.restart(); while(system_timer.elapsed < 30000) { wait(5); if(!is_window_active()) exit(); }
+heli_snd.stop(); pit_snd.play();
+while(pit_snd.playing) { wait(5); if(!is_window_active()) exit(); }
+car_y = pit_location; distance_traveled = car_y; shift_count = 0; gear_broken = false;
+eng_main.play_looped(); eng_sub.play_looped(); eng_idle.play_looped(); wind_snd.play_looped(); surface_snd.play_looped();
+speak("oh right, here we go!");
+}
+}
+if (key_pressed(KEY_ESCAPE)) { stop_all_game_sounds(); break; }
+if (distance_traveled >= race_goal) {
+stop_all_game_sounds(); win_snd.play();
+double reward = random(5000, 15000); money += reward; save_game(); speak("Winner! " + reward + "$ added."); return;
+}
+}
+}
+void main() {
+show_window("the race legend, beta 1.5");
+m_click_snd.load("sounds/menuclick25.ogg");
+m_select_snd.load("sounds/menuclick23.ogg");
+m_edge_snd.load("sounds/menuedge15.ogg");
+while (true) {
+if (!music.playing) { music.load(current_music_file); music.volume = music_volume; music.play_looped(); }
+menu main_m;
+main_m.intro_text = "Main menu. Money: " + money + "$";
+main_m.click_sound = "sounds/menuclick25.ogg";
+main_m.select_sound = "sounds/menuclick23.ogg";
+main_m.edge_sound = "sounds/menuedge15.ogg";
+main_m.add_item("Start game", "start");
+main_m.add_item("Showroom", "shop");
+main_m.add_item("Settings", "set");
+main_m.add_item("Exit", "exit");
+while (main_m.monitor()) { wait(5); }
+string choice = main_m.selected_item_id;
+if (choice == "exit" || choice == "") { save_game(); exit(); }
+if (choice == "set") show_settings();
+if (choice == "shop") show_showroom();
+if (choice == "start") {
+menu n;
+n.intro_text = "Select vehicle";
+n.click_sound = "sounds/menuclick25.ogg";
+n.select_sound = "sounds/menuclick23.ogg";
+n.edge_sound = "sounds/menuedge15.ogg";
+n.add_item("GLC 300", "glc");
+n.add_item("Range Rover Sport", "rr");
+n.add_item("Land Cruiser", "land");
+n.add_item("Porsche Cayenne", "cayenne");
+n.add_item("Porsche 911 Turbo", "ps1");
+n.add_item("Lamborghini Huracan", "lambo");
+n.add_item("Mercedes G63 AMG", "gs63");
+if (owns_type_r) n.add_item("Civic Type R 2016", "ctr");
+if (owns_raptor) n.add_item("Ford Raptor", "raptor");
+if (owns_mclaren) n.add_item("McLaren 750S", "mcl");
+if (owns_pagani) n.add_item("Pagani Huayra", "pagani");
+while (n.monitor()) { wait(5); }
+if (n.selected_item_id != "") { current_car = n.selected_item_id; run_game(); }
+}
+}
+}
